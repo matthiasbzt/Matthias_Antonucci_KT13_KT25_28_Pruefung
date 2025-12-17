@@ -1,0 +1,255 @@
+﻿@page "/Stundenplan_ALT"
+@rendermode InteractiveServer
+
+@using Microsoft.EntityFrameworkCore
+@using Antonucci_Pruefung.Models
+@using EntityType = Antonucci_Pruefung.Models.Klassen
+
+<PageTitle>Stundenplan</PageTitle>
+
+<h3>Stundenplan</h3>
+
+@if (!string.IsNullOrWhiteSpace(Fehler))
+{
+    <div class="alert alert-danger" role="alert">@Fehler</div>
+}
+@if (!string.IsNullOrWhiteSpace(Info))
+{
+    <div class="alert alert-success" role="alert">@Info</div>
+}
+
+<div class="card mb-3">
+    <div class="card-header"><strong>Eintrag hinzufügen</strong></div>
+    <div class="card-body">
+        <EditForm Model="NewItem" OnValidSubmit="AddItem">
+            <div class="row g-3">
+                <div class="col-md-2">
+                    <label class="form-label">Klasse</label>
+                    <InputText class="form-control" @bind-Value="NewItem.Klasse" />
+                </div>
+
+                <div class="col-md-2">
+                    <label class="form-label">Datum</label>
+                    <input class="form-control" type="date"
+                           value="@NewDatumText"
+                           @onchange="OnNewDatumChanged" />
+                </div>
+
+                <div class="col-md-2">
+                    <label class="form-label">Uhrzeit</label>
+                    <input class="form-control" type="time"
+                           value="@NewUhrzeitText"
+                           @onchange="OnNewUhrzeitChanged" />
+                </div>
+
+                <div class="col-md-3">
+                    <label class="form-label">Lehrer</label>
+                    <InputText class="form-control" @bind-Value="NewItem.Lehrer" />
+                </div>
+
+                <div class="col-md-2">
+                    <label class="form-label">Schulzimmer</label>
+                    <InputText class="form-control" @bind-Value="NewItem.Schulzimmer" />
+                </div>
+
+                <div class="col-md-1 d-flex align-items-end">
+                    <button type="submit" class="btn btn-primary w-100">Hinzufügen</button>
+                </div>
+            </div>
+        </EditForm>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <strong>Einträge</strong>
+        <button class="btn btn-outline-secondary btn-sm" @onclick="async () => await LoadData()">Aktualisieren</button>
+    </div>
+
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-striped table-hover mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th style="white-space:nowrap;">ID</th>
+                        <th>Klasse</th>
+                        <th>Datum</th>
+                        <th>Uhrzeit</th>
+                        <th>Lehrer</th>
+                        <th>Schulzimmer</th>
+                        <th style="white-space:nowrap;">Aktion</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (Items.Count == 0)
+                    {
+                        <tr>
+                            <td colspan="7" class="p-3">Keine Einträge gefunden.</td>
+                        </tr>
+                    }
+                    else
+                    {
+                        @foreach (var item in Items)
+                        {
+                            <tr>
+                                <td>@item.StundenplanId</td>
+                                <td>@item.Klasse</td>
+                                <td>@item.Datum.ToString("yyyy-MM-dd")</td>
+                                <td>@item.Uhrzeit.ToString("HH:mm")</td>
+                                <td>@item.Lehrer</td>
+                                <td>@item.Schulzimmer</td>
+                                <td style="white-space:nowrap;">
+                                    <button class="btn btn-sm btn-danger"
+                                            @onclick="async () => await DeleteItem(item.StundenplanId)">
+                                        Löschen
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+@code {
+    // Vorgabe: kein DI
+    private MyDbContext DbContext = new MyDbContext();
+
+    private List<EntityType> Items = new();
+
+    private string Fehler = "";
+    private string Info = "";
+
+    private EntityType NewItem = new EntityType();
+
+    // String-State für Inputs (weil DateOnly/TimeOnly nicht direkt binden)
+    private string NewDatumText = "";
+    private string NewUhrzeitText = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        SetDefaults();
+        await LoadData();
+    }
+
+    private void ResetMessages()
+    {
+        Fehler = "";
+        Info = "";
+    }
+
+    private void SetDefaults()
+    {
+        NewItem = new EntityType
+        {
+            Klasse = "INF22",
+            Datum = DateOnly.FromDateTime(DateTime.Today),
+            Uhrzeit = new TimeOnly(8, 15),
+            Lehrer = "",
+            Schulzimmer = ""
+        };
+
+        NewDatumText = NewItem.Datum.ToString("yyyy-MM-dd");
+        NewUhrzeitText = NewItem.Uhrzeit.ToString("HH:mm");
+    }
+
+    // Vorgabe: vor jeder DB-Aktion DbContext neu
+    private void RecreateDbContext()
+    {
+        try { DbContext.Dispose(); } catch { }
+        DbContext = new MyDbContext();
+    }
+
+    private void OnNewDatumChanged(ChangeEventArgs e)
+    {
+        var s = e?.Value?.ToString() ?? "";
+        NewDatumText = s;
+
+        if (DateOnly.TryParse(s, out var d))
+            NewItem.Datum = d;
+    }
+
+    private void OnNewUhrzeitChanged(ChangeEventArgs e)
+    {
+        var s = e?.Value?.ToString() ?? "";
+        NewUhrzeitText = s;
+
+        if (TimeOnly.TryParse(s, out var t))
+            NewItem.Uhrzeit = t;
+    }
+
+    private async Task LoadData()
+    {
+        ResetMessages();
+
+        try
+        {
+            RecreateDbContext();
+
+            Items = await DbContext
+                .Set<EntityType>()
+                .AsNoTracking()
+                .OrderBy(x => x.StundenplanId)
+                .ToListAsync();
+        }
+        catch (Exception ex)
+        {
+            Fehler = $"Fehler beim Laden der Daten: {ex.Message}";
+        }
+    }
+
+    private async Task AddItem()
+    {
+        ResetMessages();
+
+        try
+        {
+            // Input wurde via onchange schon in DateOnly/TimeOnly übernommen
+            RecreateDbContext();
+
+            DbContext.Set<EntityType>().Add(NewItem);
+            await DbContext.SaveChangesAsync();
+
+            Info = "Eintrag wurde hinzugefügt.";
+
+            SetDefaults();
+            await LoadData();
+        }
+        catch (Exception ex)
+        {
+            Fehler = $"Fehler beim Hinzufügen: {ex.Message}";
+        }
+    }
+
+    private async Task DeleteItem(int stundenplanId)
+    {
+        ResetMessages();
+
+        try
+        {
+            RecreateDbContext();
+
+            var entity = await DbContext.Set<EntityType>()
+                .FirstOrDefaultAsync(x => x.StundenplanId == stundenplanId);
+
+            if (entity is null)
+            {
+                Fehler = "Eintrag wurde nicht gefunden (evtl. bereits gelöscht).";
+                await LoadData();
+                return;
+            }
+
+            DbContext.Set<EntityType>().Remove(entity);
+            await DbContext.SaveChangesAsync();
+
+            Info = "Eintrag wurde gelöscht.";
+            await LoadData();
+        }
+        catch (Exception ex)
+        {
+            Fehler = $"Fehler beim Löschen: {ex.Message}";
+        }
+    }
+}

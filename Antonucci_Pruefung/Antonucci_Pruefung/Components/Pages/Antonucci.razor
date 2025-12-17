@@ -1,0 +1,175 @@
+﻿@page "/Antonucci"
+@rendermode InteractiveServer
+@inject IJSRuntime JS
+
+<div style="background:black; min-height:100vh; padding:30px 20px;">
+
+    <h1 style="text-align:center; color:white; margin:10px 0 18px 0; font-weight:300;">
+        Matthias Antonucci wünscht frohe Festtage
+    </h1>
+
+    <div style="text-align:center; margin-bottom:18px;">
+        <button class="btn btn-light me-2" @onclick="StartSnow">Schnee starten</button>
+        <button class="btn btn-outline-light" @onclick="StopSnow">Stop</button>
+    </div>
+
+    <canvas id="snowCanvas" style="display:block; margin:0 auto; width:min(1100px, 95vw); height:520px;"></canvas>
+</div>
+
+<script>
+    // Wir speichern alles in einem "Namespace", damit Start nicht mehrfach Loops startet.
+    window.snowFx = window.snowFx || {
+        running: false,
+        rafId: null,
+        particles: [],
+        canvas: null,
+        ctx: null,
+        w: 0,
+        h: 0,
+        lastTime: 0
+    };
+
+    window.startSnow = function () {
+        const s = window.snowFx;
+
+        // schon aktiv? dann nicht nochmals starten
+        if (s.running) return;
+
+        const canvas = document.getElementById("snowCanvas");
+        if (!canvas) return;
+
+        // Canvas auf echte Pixelgröße setzen (wichtig für Schärfe)
+        const cssW = canvas.clientWidth;
+        const cssH = canvas.clientHeight;
+        const dpr = window.devicePixelRatio || 1;
+
+        canvas.width = Math.floor(cssW * dpr);
+        canvas.height = Math.floor(cssH * dpr);
+
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // zurück auf CSS-Koordinaten
+
+        s.canvas = canvas;
+        s.ctx = ctx;
+        s.w = cssW;
+        s.h = cssH;
+
+        // --- TEXTMASK: "let it snow" gross + gut lesbar ---
+        ctx.clearRect(0, 0, s.w, s.h);
+        ctx.fillStyle = "white";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        // Schriftgröße automatisch passend zur Canvas-Breite
+        const fontSize = Math.max(72, Math.min(140, Math.floor(s.w * 0.12)));
+        ctx.font = `${fontSize}px Arial`;
+
+        const textY = Math.floor(s.h * 0.55);
+        ctx.fillText("let it snow", Math.floor(s.w * 0.5), textY);
+
+        const img = ctx.getImageData(0, 0, Math.floor(s.w), Math.floor(s.h)).data;
+
+        // Partikel aus Textpixeln erzeugen
+        s.particles = [];
+
+        // sampling step: kleiner => mehr Punkte (dichter), aber mehr Rechenaufwand
+        const step = (s.w > 900) ? 3 : 2;
+
+        for (let y = 0; y < s.h; y += step) {
+            for (let x = 0; x < s.w; x += step) {
+                const i = (y * Math.floor(s.w) + x) * 4;
+                const alpha = img[i + 3];
+                if (alpha > 40) {
+                    // Nicht jeden Pixel nehmen (sonst extrem viele)
+                    if (Math.random() < 0.55) {
+                        s.particles.push({
+                            x: x + (Math.random() - 0.5) * 1.5,
+                            y: -Math.random() * s.h,      // Start oberhalb
+                            targetY: y,
+                            vy: 25 + Math.random() * 55,  // px/s
+                            drift: (Math.random() - 0.5) * 18, // px/s seitlich
+                            size: 1 + Math.random() * 1.5
+                        });
+                    }
+                }
+            }
+        }
+
+        // Optional: etwas "Umgebungsschnee", damit es wie im Video wirkt
+        const ambientCount = Math.floor(Math.min(600, s.w * 0.7));
+        for (let k = 0; k < ambientCount; k++) {
+            s.particles.push({
+                x: Math.random() * s.w,
+                y: Math.random() * s.h,
+                targetY: s.h + 50,                 // fällt durch
+                vy: 18 + Math.random() * 50,
+                drift: (Math.random() - 0.5) * 25,
+                size: 1 + Math.random() * 2.2
+            });
+        }
+
+        // Jetzt neu zeichnen (Maskenbild weg)
+        s.running = true;
+        s.lastTime = performance.now();
+
+        const tick = (t) => {
+            if (!s.running) return;
+
+            const dt = Math.min(0.05, (t - s.lastTime) / 1000); // Sekunden
+            s.lastTime = t;
+
+            s.ctx.clearRect(0, 0, s.w, s.h);
+            s.ctx.fillStyle = "white";
+
+            for (const p of s.particles) {
+                // Bewegung
+                p.y += p.vy * dt;
+                p.x += p.drift * dt;
+
+                // leichtes "Wackeln"
+                p.x += Math.sin((p.y * 0.02) + p.x * 0.01) * 0.15;
+
+                // Wenn Partikel seinen Zielbereich erreicht (Text), dann "schneit" er weiter,
+                // aber wird immer wieder neu oben gestartet, damit es ENDLOS wirkt.
+                const reachedText = (p.y >= p.targetY);
+
+                // Zeichnen: sobald Partikel im Textbereich angekommen ist, bleibt er in dem Bereich sichtbar,
+                // aber wir lassen ihn ganz leicht weiter rieseln damit es lebt.
+                if (reachedText && p.targetY <= s.h) {
+                    // kleine Zusatzbewegung im Text (damit es nicht "starr" wirkt)
+                    p.y = p.targetY + Math.sin(t * 0.002 + p.x * 0.02) * 1.2;
+                }
+
+                // wenn ausserhalb -> neu starten
+                if (p.y > s.h + 20 || p.x < -40 || p.x > s.w + 40) {
+                    p.y = -Math.random() * s.h;
+                    p.x = Math.random() * s.w;
+                }
+
+                // Punkt
+                s.ctx.fillRect(p.x, p.y, p.size, p.size);
+            }
+
+            s.rafId = requestAnimationFrame(tick);
+        };
+
+        s.rafId = requestAnimationFrame(tick);
+    };
+
+    window.stopSnow = function () {
+        const s = window.snowFx;
+        s.running = false;
+        if (s.rafId) cancelAnimationFrame(s.rafId);
+        s.rafId = null;
+
+        // optional: Canvas leeren
+        if (s.ctx && s.w && s.h) {
+            s.ctx.clearRect(0, 0, s.w, s.h);
+        }
+    };
+</script>
+
+@code {
+    private Task StartSnow() => JS.InvokeVoidAsync("startSnow").AsTask();
+    private Task StopSnow() => JS.InvokeVoidAsync("stopSnow").AsTask();
+}
